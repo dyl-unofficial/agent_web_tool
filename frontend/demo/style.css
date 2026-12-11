@@ -1,0 +1,31 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f1f0e5; color: #182c20; font: 13px/1.4 system-ui, sans-serif; }
+header { min-height: 49px; padding: 9px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #203c2c; color: #fff; }
+header strong { font: 600 24px Georgia, serif; letter-spacing: -.04em; }
+header strong span { color: #d4df97; }
+.store { color: #e0e8dc; font-size: 11px; }
+main { max-width: 800px; margin: auto; padding: 19px 20px; }
+h1 { margin: 0 0 12px; font: 400 30px/1.08 Georgia, serif; letter-spacing: -.03em; }
+.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+article, .chart { border: 1px solid #dce1d3; background: #fffdf6; border-radius: 8px; }
+article { padding: 9px 10px; }
+article span, .bars span { color: #526454; font-size: 10px; }
+article strong { display: block; margin-top: 2px; font-size: clamp(12px, 3.3vw, 21px); }
+.chart { padding: 12px; margin-top: 10px; }
+.chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chart h2 { margin: 0; font-size: 13px; }
+.chart button { background: #e9eedc; border: 1px solid #dce4cf; border-radius: 20px; padding: 4px 8px; color: #203c2c; font: inherit; font-size: 10px; cursor: pointer; }
+.chart-body { height: 137px; margin-top: 11px; }
+.bars { display: grid; height: 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; background: repeating-linear-gradient(0deg, transparent 0 25px, #e3e8db 26px 27px); }
+.bars div { display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 3px; }
+.bars i { display: block; width: 68%; height: var(--amount); background: #adc098; border-radius: 4px 4px 0 0; transition: height .18s; }
+.bars div:nth-child(4n) i, .bars div:nth-child(6n) i { background: #4b704c; }
+@media (max-width: 390px) {
+  main { padding-inline: 11px; }
+  header { padding-inline: 11px; }
+  .metrics { gap: 4px; }
+  article { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bars i { transition: none; }
+}
