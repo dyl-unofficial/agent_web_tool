@@ -1,0 +1,21 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pillow>=10.4.0
+httpx>=0.27.0
+pydantic>=2.9.0
+
+# Suy luận mô hình cục bộ (tùy chọn nếu chạy mode=local với weght/)
+torch>=2.4.0
+torchvision>=0.19.0
+transformers>=4.57.0
+peft>=0.14.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+qwen-vl-utils>=0.0.10
+
+# Kết nối từ xa tới Gradio trên Kaggle (tùy chọn nếu chạy mode=gradio)
+gradio_client>=1.5.0
+
+# Kiểm thử
+pytest>=8.0.0

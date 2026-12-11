@@ -44,6 +44,11 @@ struct GeneratedProject {
     bundle_html: String,
 }
 
+#[derive(Deserialize)]
+struct ApiError {
+    detail: Option<String>,
+}
+
 impl GeneratedProject {
     fn demo() -> Self {
         let html = include_str!("../demo/index.html");
@@ -141,7 +146,17 @@ async fn generate(file: &File) -> Result<GeneratedProject, String> {
         return Err("API sinh mã chưa sẵn sàng. Bạn có thể mở kết quả mẫu.".into());
     }
     if !response.ok() {
-        return Err(format!("API xử lý ảnh thất bại (HTTP {}).", response.status()));
+        let status = response.status();
+        let detail = response
+            .json::<ApiError>()
+            .await
+            .ok()
+            .and_then(|err| err.detail)
+            .filter(|msg| !msg.trim().is_empty());
+        return Err(match detail {
+            Some(msg) => format!("API xử lý ảnh thất bại (HTTP {status}): {msg}"),
+            None => format!("API xử lý ảnh thất bại (HTTP {status})."),
+        });
     }
     let project: GeneratedProject = response
         .json()
@@ -189,8 +204,42 @@ fn app() -> Html {
     let mobile = use_state(|| false);
     let dragging = use_state(|| false);
     let loading = use_state(|| false);
+    let elapsed_secs = use_state(|| 0_u32);
     let error = use_state(|| None::<String>);
     let status = use_state(String::new);
+
+    {
+        let elapsed_secs = elapsed_secs.clone();
+        use_effect_with(*loading, move |is_loading| {
+            let mut interval_id: Option<i32> = None;
+            let mut _tick_closure: Option<Closure<dyn FnMut()>> = None;
+            if *is_loading {
+                elapsed_secs.set(0);
+                if let Some(window) = web_sys::window() {
+                    let elapsed = elapsed_secs.clone();
+                    let secs = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+                    let cb = Closure::<dyn FnMut()>::new(move || {
+                        let next = secs.get().saturating_add(1);
+                        secs.set(next);
+                        elapsed.set(next);
+                    });
+                    if let Ok(id) = window.set_interval_with_callback_and_timeout_and_arguments_0(
+                        cb.as_ref().unchecked_ref(),
+                        1_000,
+                    ) {
+                        interval_id = Some(id);
+                        _tick_closure = Some(cb);
+                    }
+                }
+            }
+            move || {
+                if let (Some(window), Some(id)) = (web_sys::window(), interval_id) {
+                    window.clear_interval_with_handle(id);
+                }
+                drop(_tick_closure);
+            }
+        });
+    }
 
     let select_file = {
         let image = image.clone();
@@ -385,20 +434,34 @@ fn app() -> Html {
                             </button>
                         }
                         <button class="primary" type="submit" disabled={image.is_none() || *loading}>
-                            {if *loading { "Đang sinh mã…" } else { "Sinh mã nguồn" }}
+                            if *loading {
+                                <span class="btn-loading">
+                                    <span class="spinner" aria-hidden="true"></span>
+                                    {format!("Đang sinh mã… ({}s)", *elapsed_secs)}
+                                </span>
+                            } else {
+                                {"Sinh mã nguồn"}
+                            }
                             <span aria-hidden="true">{"→"}</span>
                         </button>
+                        if *loading {
+                            <p class="loading-hint" role="status">
+                                {"Đang gửi ảnh tới mô hình và tạo 3 khối HTML / CSS / JS (thường mất 10–30 giây trên GPU)."}
+                            </p>
+                        }
                         if let Some(message) = &*error {
                             <p class="error" role="alert">{message.clone()}</p>
                         }
                     </form>
 
-                    <section class="panel output-panel" aria-labelledby="result-heading">
+                    <section class="panel output-panel" aria-labelledby="result-heading" aria-busy={(*loading).to_string()}>
                         <div class="output-header">
                             <div class="panel-title">
                                 <div class="title-row">
                                     <h2 id="result-heading">{"Kết quả"}</h2>
-                                    if *is_demo {
+                                    if *loading {
+                                        <span class="sample-label loading-badge">{"Đang xử lý"}</span>
+                                    } else if *is_demo {
                                         <span class="sample-label">{"Mẫu"}</span>
                                     }
                                 </div>
@@ -418,13 +481,28 @@ fn app() -> Html {
                                     status.set(String::new());
                                 });
                                 html! {
-                                    <button type="button" {onclick} aria-pressed={active.to_string()}>
+                                    <button type="button" {onclick} aria-pressed={active.to_string()} disabled={*loading}>
                                         {tab.label()}
                                     </button>
                                 }
                             })}
                         </nav>
-                        if let Some((name, body)) = project.code(*view) {
+                        if *loading {
+                            <div class="viewer generating-state" role="status" aria-live="polite">
+                                <div class="spinner-lg" aria-hidden="true"></div>
+                                <h3>{"Đang sinh giao diện từ ảnh thiết kế…"}</h3>
+                                <p class="generating-stage">
+                                    {if *elapsed_secs < 2 {
+                                        "Bước 1/3: Đang gửi ảnh tới API suy luận"
+                                    } else if *elapsed_secs < 8 {
+                                        "Bước 2/3: Mô hình đang phân tích bố cục và màu sắc"
+                                    } else {
+                                        "Bước 3/3: Đang viết mã HTML, CSS và JavaScript"
+                                    }}
+                                </p>
+                                <span class="elapsed-pill">{format!("Thời gian chờ: {} giây", *elapsed_secs)}</span>
+                            </div>
+                        } else if let Some((name, body)) = project.code(*view) {
                             <div class="viewer code-viewer">
                                 <div class="viewer-toolbar">
                                     <span class="file-label">{name}</span>
