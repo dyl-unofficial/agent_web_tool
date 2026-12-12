@@ -9,6 +9,8 @@ import json
 import logging
 import tempfile
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -323,7 +325,9 @@ class GradioProxyBackend:
             pass
         return None
 
-    def generate(self, image: Image.Image) -> str:
+    def generate(
+        self, image: Image.Image, on_progress: Callable[[str, str, str], None] | None = None
+    ) -> str:
         if not self.is_ready:
             self.warmup()
         from gradio_client import handle_file
@@ -332,12 +336,25 @@ class GradioProxyBackend:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
-            rgb.save(tmp_path, format="PNG")
+            rgb.save(tmp_path, format="PNG", compress_level=3)
             api_name = self._resolve_api_name()
-            if api_name:
-                result = self._client.predict(handle_file(str(tmp_path)), api_name=api_name)
+            upload = handle_file(str(tmp_path))
+            kwargs = {"api_name": api_name} if api_name else {}
+            if on_progress is None:
+                result = self._client.predict(upload, **kwargs)
             else:
-                result = self._client.predict(handle_file(str(tmp_path)))
+                job = self._client.submit(upload, **kwargs)
+                seen = 0
+                while not job.done():
+                    outputs = job.outputs()
+                    count = len(outputs)
+                    if count > seen:
+                        seen = count
+                        latest = outputs[count - 1]
+                        if isinstance(latest, (tuple, list)) and len(latest) >= 3:
+                            on_progress(*(str(part or "") for part in latest[:3]))
+                    time.sleep(0.05)
+                result = job.result()
         finally:
             tmp_path.unlink(missing_ok=True)
 

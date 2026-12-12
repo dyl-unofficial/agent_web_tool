@@ -11,8 +11,8 @@ from dotenv import dotenv_values
 import httpx
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal, Slot
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QElapsedTimer, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QPixmap, QTextCursor
 from PySide6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineProfile,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -85,6 +86,7 @@ class ImagePanel(QFrame):
 
 
 class GenerationJob(QThread):
+    progress = Signal(str, str, str)
     completed = Signal(dict)
     failed = Signal(str)
 
@@ -97,7 +99,8 @@ class GenerationJob(QThread):
     def run(self) -> None:
         try:
             if self.gradio is not None:
-                project = build_generated_project(self.gradio.generate(load_image(self.image)))
+                raw = self.gradio.generate(load_image(self.image), on_progress=self.progress.emit)
+                project = build_generated_project(raw)
             else:
                 response = httpx.post(
                     self.endpoint,
@@ -161,6 +164,14 @@ class DesktopWindow(QMainWindow):
         self.generate = QPushButton("Sinh mã nguồn", objectName="primary")
         self.generate.clicked.connect(self.start_generation)
         input_layout.addWidget(self.generate)
+        self.busy = QProgressBar()
+        self.busy.setRange(0, 0)
+        self.busy.setFixedHeight(6)
+        self.busy.hide()
+        input_layout.addWidget(self.busy)
+        self.elapsed = QElapsedTimer()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh_status)
         input_layout.addStretch(1)
         content.addWidget(self.input_panel)
 
@@ -207,6 +218,7 @@ class DesktopWindow(QMainWindow):
         self.editors = {}
         for key, name in PROJECT_FILES.items():
             editor = QPlainTextEdit(readOnly=True)
+            editor.setUndoRedoEnabled(False)
             editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             self.editors[key] = editor
             self.tabs.addTab(editor, name)
@@ -249,25 +261,73 @@ class DesktopWindow(QMainWindow):
         if self.job is not None or self.image is None:
             return
         self.job = GenerationJob(self.endpoint, self.image, self, self.gradio)
+        self.job.progress.connect(self.receive_code)
         self.job.completed.connect(self.generation_completed)
         self.job.failed.connect(self.generation_failed)
         self.job.finished.connect(self.generation_finished)
         self.job.finished.connect(self.job.deleteLater)
-        self.status.setText("Đang sinh mã nguồn…")
+        self.project = None
+        self.preview.hide()
+        self.empty_preview.setText("Bản xem trước sẽ hiện khi sinh mã xong.")
+        self.empty_preview.show()
+        for editor in self.editors.values():
+            editor.clear()
+        self.tabs.setCurrentIndex(1)
+        self.heading.setText("Đang sinh mã")
+        self.stage = "Đang gửi ảnh và chờ phản hồi"
+        self.active_file = None
+        self.partial_code = dict.fromkeys(PROJECT_FILES, "")
+        self.elapsed.start()
+        self.busy.show()
+        self.timer.start(1000)
+        self.refresh_status()
         self.update_controls()
         self.job.start()
 
+    def refresh_status(self) -> None:
+        self.status.setText(f"{self.stage} · {self.elapsed.elapsed() // 1000} giây")
+
+    @Slot(str, str, str)
+    def receive_code(self, html_code: str, css: str, js: str) -> None:
+        parts = (html_code, css, js)
+        if not any(parts):
+            self.stage = "Đã nhận ảnh, đang chờ mã đầu tiên"
+        for key, code in zip(PROJECT_FILES, parts):
+            editor = self.editors[key]
+            previous = self.partial_code[key]
+            if code == previous:
+                continue
+            self.partial_code[key] = code
+            if code.startswith(previous):
+                editor.moveCursor(QTextCursor.MoveOperation.End)
+                editor.insertPlainText(code[len(previous):])
+            else:
+                editor.setPlainText(code)
+            editor.moveCursor(QTextCursor.MoveOperation.End)
+            if code and self.active_file != key:
+                self.active_file = key
+                self.tabs.setCurrentWidget(editor)
+        if self.active_file:
+            self.stage = f"Đang sinh {PROJECT_FILES[self.active_file]} · {sum(map(len, parts))} ký tự"
+        self.refresh_status()
+
     @Slot(dict)
     def generation_completed(self, project: dict[str, str]) -> None:
+        self.timer.stop()
         self.show_project(project)
-        self.status.setText("Đã nhận kết quả.")
+        count = sum(len(project[key]) for key in PROJECT_FILES)
+        self.status.setText(f"Hoàn tất · {count} ký tự · {self.elapsed.elapsed() / 1000:.1f} giây")
 
     @Slot(str)
     def generation_failed(self, message: str) -> None:
+        self.timer.stop()
+        self.heading.setText("Sinh mã thất bại")
+        self.empty_preview.setText("Chưa có bản xem trước. Hãy thử lại.")
         self.status.setText(f"Không thể sinh mã. {message}")
 
     @Slot()
     def generation_finished(self) -> None:
+        self.busy.hide()
         self.job = None
         self.update_controls()
 
