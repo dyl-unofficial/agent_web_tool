@@ -5,9 +5,9 @@ from __future__ import annotations
 import argparse
 import html
 import io
-import os
 from dataclasses import replace
 
+from dotenv import dotenv_values
 import httpx
 from pathlib import Path
 
@@ -35,11 +35,9 @@ from PySide6.QtWidgets import (
 )
 
 from .backends import GradioProxyBackend
-from .config import MAX_UPLOAD_BYTES, Settings
+from .config import DEFAULT_ENV_FILE, MAX_UPLOAD_BYTES, Settings
 from .html_bundle import build_generated_project
 from .project import PROJECT_FILES, load_image, project_zip
-
-DEFAULT_GRADIO_URL = "https://55384bbcf4122034b5.gradio.live"
 
 PREVIEW_POLICY = (
     "default-src 'none'; img-src data: blob:; font-src data:; "
@@ -346,10 +344,13 @@ def main() -> int:
     api.add_argument("--gradio-url", help="URL của ứng dụng Gradio")
     api.add_argument("--endpoint", help="URL POST của API FastAPI")
     args = parser.parse_args()
-    endpoint = args.endpoint or os.getenv("UI_GENERATE_ENDPOINT")
+    config = dotenv_values(DEFAULT_ENV_FILE)
+    endpoint = args.endpoint or config.get("UI_GENERATE_ENDPOINT")
     gradio = None
     if args.gradio_url or not endpoint:
-        endpoint = args.gradio_url or os.getenv("UI_GRADIO_URL") or DEFAULT_GRADIO_URL
+        endpoint = (args.gradio_url or config.get("UI_GRADIO_URL") or "").strip()
+        if not endpoint:
+            parser.error(f"Thiếu UI_GRADIO_URL trong {DEFAULT_ENV_FILE}")
         gradio = GradioProxyBackend(replace(Settings.from_env(), gradio_url=endpoint))
     app = QApplication([])
     window = DesktopWindow(endpoint, gradio)
