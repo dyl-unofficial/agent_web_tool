@@ -1,159 +1,90 @@
-# Báo Cáo Chi Tiết Quá Trình Huấn Luyện & Kết Quả Thực Nghiệm Mô Hình `Qwen3-VL-4B` (UI → HTML/CSS/JS)
+# Pixel sang Code — Tinh chỉnh Qwen3-VL-4B để sinh mã web từ ảnh
 
-Báo cáo này tổng hợp chi tiết **cách thức huấn luyện**, **tham số thực thi**, **diễn biến tài nguyên/thời gian** và **kết quả thực nghiệm định lượng** được ghi nhận trực tiếp từ nhật ký phiên chạy Kaggle (`tải xuống.txt`, tổng thời gian **`19766.7s` ≈ 5 giờ 29 phút 27 giây**) trên notebook [ui_to_code_kaggle_finetune_eval.ipynb](file:///D:/actvn/SIC/agent_web_tool/notebook/ui_to_code_kaggle_finetune_eval.ipynb).
+Trên 26 mẫu đánh giá, số đầu ra đạt tiêu chí ba khối mã tăng từ **21 lên 26** sau tinh chỉnh. Số trang đạt kiểm tra hiển thị tăng từ 21 lên 22. Điểm tương tác JavaScript trên 10 bài giảm từ 60,00% xuống 53,33%. Kết quả cho thấy mức cải thiện về định dạng và độ giống ảnh chưa đi kèm với sự cải thiện về tương tác.
 
----
+## 1. Phạm vi và nguồn dữ liệu
 
-## 1. Môi trường thực thi & Cấu hình phần cứng
+| Nguồn | Thông tin có thể xác nhận |
+|---|---|
+| Ảnh chụp bảng tổng kết và bảng kiểm thử JS do nhóm cung cấp | Chín chỉ số của hai phiên bản trên 26 mẫu và điểm từng bài trong 10 bài tương tác |
+| [Notebook huấn luyện và đánh giá](notebook/ui_to_code_kaggle_finetune_eval.ipynb) | Thiết kế dữ liệu, siêu tham số mặc định và quy tắc tính điểm |
+| `weght/adapter_config.json` và `weght/adapter_model.safetensors` tại máy dự án | Mô hình nền khai báo, cấu hình LoRA, kích thước và số lượng ma trận đã lưu |
 
-| Hạng mục | Thông số ghi nhận thực tế từ phiên chạy |
-| --- | --- |
-| **GPU & VRAM** | **1 × NVIDIA Tesla T4** — VRAM vật lý **`14.56 GB`** (`14.562 GB`), Compute Capability `7.5` (`CUDA Toolkit 13.0`), `Bfloat16 = FALSE` (chạy **`FP16`**) |
-| **Framework & Thư viện** | `PyTorch 2.11.0+cu130`, `Transformers 5.18.0`, `Unsloth 2026.12.6` (*Fast Qwen3_Vl patching*), `Triton 3.6.0`, `Pillow 13.0.0` (`_imaging: 13.0.0`), Playwright Chromium `160.0.8195.19` (`chromium-1259`) |
-| **Lưu trữ Kaggle** | `/kaggle/working` (`20 GB`), cache mô hình/dataset điều hướng sang `/kaggle/temp` |
-| **Chế độ chạy** | **`FULL TRAIN (Huấn luyện chính thức)`** (`SMOKE_TEST = False`) |
-| **Ngân sách ảnh & Token** | `MAX_IMAGE_SIDE = 960` px, `MAX_SEQ_LENGTH = 5120`, `MAX_NEW_TOKENS = 3840`, `MAX_TOTAL_CODE_CHARS = 14000` |
+Notebook hiện không lưu đầu ra thực thi. Không có nhật ký hoặc mã định danh phiên để liên kết bộ điều hợp cục bộ với bảng điểm. Vì vậy, báo cáo phân biệt **cấu hình dự kiến**, **thuộc tính tệp trọng số** và **kết quả trong bảng**. Chưa xác nhận được số mẫu sau lọc, số bước thực thi, thời gian huấn luyện, tốc độ suy luận, đỉnh VRAM hay diễn biến hàm mất mát của phiên đánh giá.
 
----
+## 2. Dữ liệu và phương pháp
 
-## 2. Dữ liệu & Phương pháp Huấn luyện (Fine-tuning)
+### 2.1. Thiết kế dữ liệu trong notebook
 
-### 2.1. Tập dữ liệu Hybrid 3 khối (`html` / `css` / `js`)
-Thay vì học trên HTML tĩnh một tệp, mô hình được huấn luyện với cặp `(Ảnh thiết kế + Instruction) → 3 khối mã tách rời` (` ```html `, ` ```css `, ` ```js `), sử dụng thứ tự chat template đồng bộ `[image, text]`:
+Mỗi mẫu ghép ảnh giao diện và chỉ dẫn với chuỗi mã đích có ba khối theo thứ tự HTML, CSS và JavaScript. [WebSight v0.1](https://huggingface.co/datasets/HuggingFaceM4/WebSight) cung cấp các cặp ảnh và mã HTML/CSS. Notebook ưu tiên v0.1, có phương án thử v0.2, lọc các mẫu phụ thuộc Tailwind CDN và yêu cầu ít nhất 120 ký tự CSS sau khi bỏ chú thích. Với mẫu có ít mã JS, quy trình bổ sung mã xử lý tương tác cơ bản.
 
-| Tập dữ liệu | Thành phần chi tiết | Số lượng thực tế | Ghi chú từ log |
-| --- | --- | --- | --- |
-| **Synthetic Interactive (Playwright)** | 8 họ giao diện tương tác (Form đăng nhập, Bảng lọc đơn hàng, Dashboard KPI/Tabs, Modal API key, Accordion FAQ, Giỏ hàng, Todo, Bộ tính giá Slider) chụp thật ở `1280×800` | **96** Train gốc / **8** Val | Chụp hoàn tất trong ~34s (`116.5s` → `150.7s`) |
-| **WebSight v0.1 Pure-CSS** | Streaming từ `HuggingFaceM4/WebSight` (`v0.1`), lọc CSS thuần `>= 120` ký tự, loại bỏ mẫu phụ thuộc Tailwind CDN | **480** Train / **24** Val (`504/504`) | Trích tách hoàn tất trong ~30s (`150.7s` → `180.2s`) |
-| **Custom Data (`CUSTOM_DATA_DIR`)** | `/kaggle/input/my-html-css-js-samples` | **0** | Không gắn dataset ngoài bổ sung trong phiên chạy này |
-| **Tập Train sau Oversample & Shuffle** | Oversample nhóm Rich Interactive JS từ `96` → **`393` mẫu (`45.0%`)** + **`480` mẫu WebSight (`55.0%`)** | **873 mẫu Train** / **32 mẫu Val** | Cân bằng tỷ trọng dạy JS tương tác (~45%) |
-| **Tập Test đóng băng (`eval_test_items`)** | **`16` mẫu `SALT-NLP/Design2Code-hf`** (`d2c_00`..`d2c_15`) + **`10` mẫu Hold-out Interactive** (`itest_01`..`itest_10`) | **26 mẫu Test** | 10/10 mẫu Hold-out kiểm chứng đạt **PASS 100% actions** trên ground-truth trước khi đánh giá |
+| Nguồn | Huấn luyện dự kiến | Xác thực dự kiến | Vai trò |
+|---|---:|---:|---|
+| WebSight | 480 | 24 | Học ánh xạ từ ảnh sang bố cục và định dạng trang |
+| Giao diện tương tác tổng hợp | 96 | 8 | Học xử lý sự kiện trên tám nhóm giao diện, chẳng hạn lọc đơn hàng và cập nhật giỏ hàng |
 
-### 2.2. Kiến trúc mô hình & Cấu hình QLoRA
-- **Mô hình nền:** `unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit` (`4,470,845,952` tổng tham số, nạp 4-bit).
-- **Chiến lược LoRA:** Đóng băng nhánh thị giác (`finetune_vision_layers=False`), chỉ tinh chỉnh nhánh ngôn ngữ (`finetune_language_layers=True`, attention + MLP) với `r=16`, `lora_alpha=32`, `lora_dropout=0.05`:
-  - **Số tham số huấn luyện:** **`33,030,144` / `4,470,845,952` (`0.7388%` ≈ `0.74%`)**.
-- **Siêu tham số SFTTrainer:**
-  - `Num examples = 873`, `Num Epochs = 2`, **`Total steps = 220`**.
-  - `Batch size per device = 1`, `Gradient accumulation steps = 8` → **`Total batch size = 8`**.
-  - `FP16 = True`, `BF16 = False`, `optim = "adamw_8bit"`, `learning_rate = 1e-4`, `lr_scheduler_type = "cosine"`, `max_grad_norm = 0.3`.
-  - Unsloth tối ưu bộ nhớ: giữ activation cho `10 / 36` decoder layers (`4.80 GB / 5.02 GB` free VRAM budget) và bật *Double buffering (parallel H2D + compute)* cho backward pass.
+Notebook có thể nạp thêm mẫu tùy chỉnh. Gọi W là số mẫu WebSight sau lọc và I là số mẫu tương tác, kể cả mẫu bổ sung. Khi cả hai nhóm đều có dữ liệu, số lượt tương tác mỗi vòng là `max(I, round(W × 0,45 / 0,55))`. Lấy mẫu lặp làm tăng tần suất xuất hiện của nhóm tương tác, không tạo thêm giao diện độc lập.
 
----
+Thiết kế kiểm thử dành riêng 16 ảnh Design2Code và 10 giao diện có kịch bản tương tác. Bảng tổng kết xác nhận tổng số 26 mẫu và bảng chi tiết có 10 bài JS. Cần danh sách mẫu của phiên chạy để đối chiếu nguồn từng ảnh.
 
-## 3. Diễn biến Huấn luyện, Thời gian & Tài nguyên
+### 2.2. Cấu hình tinh chỉnh và kiểm kê trọng số
 
-### 3.1. Phân bổ thời gian toàn phiên Kaggle (`19766.7s` ≈ 5 giờ 29 phút)
+[QLoRA](https://arxiv.org/abs/2305.14314) kết hợp lượng tử hóa mô hình nền với [LoRA](https://arxiv.org/abs/2106.09685). Notebook giữ cố định bộ mã hóa ảnh và các trọng số nền, sau đó tối ưu các ma trận hạng thấp trong nhánh ngôn ngữ theo phương pháp tinh chỉnh có giám sát. Sai số dự đoán token và độ chính xác của hành vi khi chạy mã là hai đại lượng cần đánh giá riêng.
 
-| Giai đoạn | Mốc thời gian trong log | Thời lượng | Ghi chú vận hành |
-| --- | --- | --- | --- |
-| **Bước 1:** Cài đặt thư viện, Pillow & Playwright Chromium | `0.0s → 112.1s` | ~**1.9 phút** | `Pillow: 13.0.0 \| _imaging: 13.0.0 -> OK`, nhận GPU Tesla T4 |
-| **Bước 2–3:** Sinh mẫu Playwright, stream WebSight & tải Design2Code-hf | `112.3s → 184.1s` | ~**1.2 phút** | `873` train, `32` val, `26` test |
-| **Bước 4:** Nạp `Qwen3-VL-4B` 4-bit & sanity check 3 khối | `195.1s → 259.0s` | ~**1.1 phút** | XFormers fallback sang PyTorch attention ổn định |
-| **Bước 5:** Suy luận Baseline (Model Gốc) trên `26` mẫu test | `259.3s → 5645.9s` | ~**89.8 phút** | Trung bình ~`207.2s`/mẫu (`max_new_tokens=3840`) |
-| **Bước 6:** Fine-tune QLoRA (`220` steps / `2` epochs) | `5654.4s → 13035.2s` | **`122.97 phút`** | Lưu checkpoint tại step `100`, `200`, `220` |
-| **Bước 7:** Lưu LoRA Adapter & Tokenizer | `13035.8s → 13037.2s` | ~**1.4 giây** | Xuất `137 MB` tại `/kaggle/working/qwen3vl4b_ui_3blocks_lora` |
-| **Bước 8:** Suy luận Model Đã Fine-tune trên `26` mẫu test | `13038.8s → 19246.7s` | ~**103.5 phút** | Trung bình ~`238.8s`/mẫu (`max_new_tokens=3840`) |
-| **Bước 9:** Chấm Playwright, CLIP, SSIM & `evaluate_js_interactions` | `19255.7s → 19453.2s` | ~**3.3 phút** | Xuất `evaluation_summary.csv` & `eval_js_interactions.csv` |
-| **Bước 10A & 10B:** Vòng phản hồi 1 lượt + Gradio + NbConvert HTML | `19453.6s → 19766.7s` | ~**5.2 phút** | Xuất `.zip` 3 file và `__results__.html` (`1.05 MB`) |
+| Thuộc tính | Giá trị | Căn cứ |
+|---|---|---|
+| Mô hình nền | `unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit` | Cấu hình adapter |
+| LoRA | Hạng 16, alpha 32, dropout 0,05, hệ số alpha/r bằng 2 | Cấu hình adapter |
+| Ma trận đã lưu | 36 lớp × 7 phép chiếu × 2 ma trận = 504 tensor F32 | Phần đầu tệp safetensors |
+| Số tham số LoRA | 33.030.144 phần tử, tổng tích các chiều của từng tensor | Tệp safetensors |
+| Tối ưu hóa dự kiến | AdamW 8 bit, FP16, tốc độ học cơ sở 0,0001, lịch cosin, ngưỡng chuẩn gradient 0,3 | Notebook, bước 6 |
+| Lịch huấn luyện dự kiến | 2 vòng, 1 mẫu mỗi GPU mỗi lượt, tích lũy gradient qua 8 lượt | Notebook, bước 2 và 6 |
+| Giới hạn dự kiến | Cạnh ảnh tối đa 960 px, chuỗi huấn luyện tối đa 5.120 token, sinh tối đa 3.840 token mới | Notebook, bước 2 |
 
-### 3.2. Hiệu quả sử dụng VRAM & Sản phẩm lưu trữ
-- **VRAM trước khi train:** `8.56 GB`.
-- **Đỉnh VRAM khi train (Peak VRAM):** **`13.4 GB / 14.56 GB`** (~92% VRAM T4 — vận hành an toàn trọn vẹn `220` bước không xảy ra `OutOfMemoryError`).
-- **Tiến độ checkpoint QLoRA:** Step `0 → 100` (~57.4 phút) → Step `100 → 200` (~54.8 phút) → Step `200 → 220` (~10.7 phút).
-- **Trọng số Adapter LoRA đầu ra (`/kaggle/working/qwen3vl4b_ui_3blocks_lora`, tổng `137 MB`):**
-  - `adapter_model.safetensors`: `127 MB` (đã đồng bộ về [weght/](file:///D:/actvn/SIC/agent_web_tool/weght) trong workspace)
-  - `tokenizer.json`: `11 MB`
-  - Kèm `adapter_config.json`, `chat_template.jinja`, `processor_config.json`, `tokenizer_config.json`, `README.md`.
+Mỗi lớp có bốn phép chiếu trong cơ chế tự chú ý và ba phép chiếu trong mạng truyền thẳng. Kiểu F32 mô tả cách lưu ma trận LoRA, còn 4 bit mô tả cách lượng tử hóa trọng số nền. Tệp adapter riêng lẻ không cung cấp tổng số tham số mô hình của phiên huấn luyện, nên chưa thể xác nhận tỷ lệ tham số được cập nhật.
 
----
+SHA-256 của tệp adapter đã kiểm kê là `1daf516ee46654e052a7c8e33b5c621d39b754ac946a1c762a122e80b81e86e3`.
 
-## 4. Kết quả Đạt được: Đối chiếu Trước vs. Sau Fine-tune
+## 3. Kết quả đánh giá của nhóm
 
-### 4.1. Khả năng tuân thủ định dạng 3 khối (`HTML` / `CSS` / `JS`) trên 26 mẫu Test
+Các giá trị dưới đây lấy từ ảnh bảng kết quả. Cách diễn giải dựa trên mã chấm điểm trong notebook, bước 9. Điểm JS dùng 10 bài tương tác. Các chỉ số còn lại dùng 26 mẫu mỗi phiên bản.
 
-Dữ liệu trích xuất trực tiếp từ toàn bộ 26 cặp log `[Base i/26]` và `[Fine-tuned i/26]`:
+| Chỉ số | Bản gốc | Sau tinh chỉnh | Ý nghĩa |
+|---|---:|---:|---|
+| 3-Block Complete | 80,77% | 100,00% | Đủ ba khối riêng, tối thiểu 50 ký tự HTML, 50 CSS và 30 JS sau khi bỏ chú thích |
+| Render Pass | 80,77% | 84,62% | Trang tải được, không trống, không có lỗi trang hay lỗi console |
+| JS Interaction Pass | 60,00% | 53,33% | Điểm trung bình của 10 bài theo quy tắc tại mục 4 |
+| JS Errors Avg | 0,12 | 0,23 | Số lỗi trang và console trung bình mỗi mẫu |
+| CLIP | 0,7163 | 0,7985 | Độ tương đồng cosin giữa hai vectơ đặc trưng ảnh |
+| SSIM | 0,6903 | 0,7594 | Độ tương đồng cấu trúc cục bộ của hai ảnh |
+| Overflow Desktop | 3,85% | 3,85% | Tỷ lệ trang tràn ngang hơn 1 px ở khung 1.280 × 800 px |
+| Overflow Mobile | 26,92% | 19,23% | Tỷ lệ trang tràn ngang hơn 1 px ở khung 375 × 812 px |
+| Overlap Desktop | 11,54% | 15,38% | Tỷ lệ trang có cặp phần tử độc lập chồng lấn trên 16 px² và trên 10% diện tích phần tử nhỏ hơn |
 
-| Nhóm kiểm thử | Chỉ số | Model Gốc (Trước Fine-tune) | Model Đã Fine-tune (QLoRA) | Mức cải thiện |
-| --- | --- | --- | --- | --- |
-| **Toàn bộ tập Test (`26` mẫu)** | **Tỷ lệ `3-blocks=True`** | **`21 / 26` (`80.77%`)** | **`26 / 26` (`100.00%`)** | **+19.23 điểm % (0 lỗi định dạng)** |
-| | Độ dài TB (`HTML / CSS / JS` ký tự) | `3086.0 / 3052.4 / 1779.2` | `2379.8 / 1631.1 / 1091.0` | Mã gọn, phân bố đồng đều hơn |
-| **Design2Code (`16` mẫu: `d2c_00..15`)** | **Tỷ lệ `3-blocks=True`** | **`12 / 16` (`75.00%`)** | **`16 / 16` (`100.00%`)** | **+25.00 điểm %** |
-| | Độ dài TB (`HTML / CSS / JS` ký tự) | `4082.7 / 3250.8 / 1914.6` | `3018.6 / 786.6 / 999.0` | Khắc phục hoàn toàn lỗi `JS=0` / thiếu khối |
-| **Interactive Hold-out (`10` mẫu: `itest_01..10`)** | **Tỷ lệ `3-blocks=True`** | **`9 / 10` (`90.00%`)** | **`10 / 10` (`100.00%`)** | **+10.00 điểm %** |
-| | Độ dài TB (`HTML / CSS / JS` ký tự) | `1491.3 / 2735.0 / 1562.4` | `1357.6 / 2982.4 / 1238.3` | Giàu CSS thuần & JS ổn định |
+CLIP và SSIM là điểm không có đơn vị. Mức tăng tuyệt đối tương ứng là 0,0822 và 0,0691. Tỷ lệ đủ ba khối tăng 19,23 điểm phần trăm, trong khi tỷ lệ hiển thị đạt yêu cầu chỉ tăng 3,85 điểm phần trăm. Bốn trang sau tinh chỉnh có đủ mã theo tiêu chí độ dài nhưng vẫn không đạt kiểm tra hiển thị.
 
-**Các mẫu mà Model Gốc bị thất bại (`3-blocks=False`) nhưng Model Đã Fine-tune đã sửa thành công 100%:**
+Số mẫu bị đánh dấu tràn ngang trên điện thoại giảm từ 7 xuống 5. Số mẫu bị đánh dấu chồng lấn trên máy tính tăng từ 3 lên 4. Khi không thể kiểm tra tràn ngang, notebook dùng giá trị mặc định 999 px. Do đó, chỉ số tràn có thể bao gồm cả trường hợp trang không tải hoặc trang trống.
 
-| Mã mẫu | Kết quả Model Gốc (Baseline) | Kết quả Sau Fine-tune | Nhận xét |
-| --- | --- | --- | --- |
-| `d2c_03` | `3-blocks=False` (`HTML:3793, CSS:1825, JS:114`) | `3-blocks=True` (`HTML:3600, CSS:685, JS:999`) | Khắc phục lỗi JS ngắn/thiếu khối |
-| `d2c_11` | `3-blocks=False` (`HTML:6533, CSS:7449, JS:0`) | `3-blocks=True` (`HTML:2461, CSS:982, JS:999`) | Model gốc bỏ quên hoàn toàn JS (`0` ký tự); bản FT sinh đủ 3 khối |
-| `d2c_12` | `3-blocks=False` (`HTML:2275, CSS:3075, JS:114`) | `3-blocks=True` (`HTML:1465, CSS:457, JS:999`) | Chuẩn hóa cấu trúc 3 khối |
-| `d2c_14` | `3-blocks=False` (`HTML:1623, CSS:1410, JS:112`) | `3-blocks=True` (`HTML:1444, CSS:218, JS:999`) | Chuẩn hóa cấu trúc 3 khối |
-| `itest_04_helpdesk_modal` | `3-blocks=False` (`HTML:927, CSS:2840, JS:47`) | `3-blocks=True` (`HTML:1407, CSS:3219, JS:1338`) | Khắc phục lỗi mất logic JS trên bài toán Modal tương tác (`47` → `1338` ký tự) |
+## 4. Phân tích tương tác JavaScript
 
-<details>
-<summary>Bảng đối chiếu chi tiết từng mẫu trên toàn bộ 26 mẫu Test (Base vs. Fine-tuned)</summary>
+Trên mỗi bài, notebook lấy điểm cao hơn giữa tỷ lệ thao tác đạt theo kịch bản và điểm dò tự động. Phép dò cho 100% khi phát hiện ít nhất một thao tác làm thay đổi trạng thái DOM mà không ghi nhận lỗi trang. DOM là cấu trúc biểu diễn các phần tử của trang trong trình duyệt. Điểm tối đa theo quy tắc này chưa xác nhận toàn bộ yêu cầu chức năng.
 
-| Mẫu Test | Base `3-blocks` | Base `(HTML / CSS / JS)` | Fine-tuned `3-blocks` | Fine-tuned `(HTML / CSS / JS)` |
-| --- | --- | --- | --- | --- |
-| `d2c_00` | `True` | `7619 / 5380 / 1960` | `True` | `5789 / 1386 / 999` |
-| `d2c_01` | `True` | `2512 / 1705 / 1442` | `True` | `1672 / 496 / 999` |
-| `d2c_02` | `True` | `5059 / 6269 / 1822` | `True` | `4470 / 1408 / 999` |
-| `d2c_03` | **`False`** | `3793 / 1825 / 114` | `True` | `3600 / 685 / 999` |
-| `d2c_04` | `True` | `6117 / 3791 / 2245` | `True` | `4007 / 867 / 999` |
-| `d2c_05` | `True` | `5224 / 3002 / 9192` | `True` | `4835 / 517 / 999` |
-| `d2c_06` | `True` | `2477 / 2520 / 1789` | `True` | `2237 / 714 / 999` |
-| `d2c_07` | `True` | `4358 / 2721 / 870` | `True` | `3355 / 1162 / 999` |
-| `d2c_08` | `True` | `3676 / 2647 / 2680` | `True` | `3287 / 950 / 999` |
-| `d2c_09` | `True` | `2945 / 1774 / 204` | `True` | `2531 / 620 / 999` |
-| `d2c_10` | `True` | `1024 / 1557 / 662` | `True` | `826 / 749 / 999` |
-| `d2c_11` | **`False`** | `6533 / 7449 / 0` | `True` | `2461 / 982 / 999` |
-| `d2c_12` | **`False`** | `2275 / 3075 / 114` | `True` | `1465 / 457 / 999` |
-| `d2c_13` | `True` | `4431 / 4137 / 3665` | `True` | `3621 / 834 / 999` |
-| `d2c_14` | **`False`** | `1623 / 1410 / 112` | `True` | `1444 / 218 / 999` |
-| `d2c_15` | `True` | `5657 / 2751 / 3763` | `True` | `2698 / 540 / 999` |
-| `itest_01_clinic_booking` | `True` | `1578 / 2871 / 2670` | `True` | `1387 / 2745 / 2032` |
-| `itest_02_inventory_filter` | `True` | `2201 / 2551 / 1685` | `True` | `1997 / 3183 / 1411` |
-| `itest_03_course_portal` | `True` | `1606 / 2513 / 1843` | `True` | `1199 / 3248 / 1115` |
-| `itest_04_helpdesk_modal` | **`False`** | `927 / 2840 / 47` | `True` | `1407 / 3219 / 1338` |
-| `itest_05_policy_accordion` | `True` | `1439 / 2212 / 1211` | `True` | `1068 / 2945 / 930` |
-| `itest_06_cafe_checkout` | `True` | `1579 / 2938 / 1971` | `True` | `1476 / 3045 / 983` |
-| `itest_07_sprint_tracker` | `True` | `1726 / 3279 / 3162` | `True` | `1240 / 3029 / 1741` |
-| `itest_08_loan_estimator` | `True` | `1013 / 2538 / 662` | `True` | `1516 / 2792 / 1310` |
-| `itest_09_nps_feedback` | `True` | `1202 / 2594 / 1386` | `True` | `1052 / 2870 / 981` |
-| `itest_10_smarthome_hub` | `True` | `1642 / 3014 / 987` | `True` | `1234 / 2748 / 542` |
+| Mã bài | Bản gốc | Sau tinh chỉnh |
+|---|---:|---:|
+| `itest_01_clinic_booking` | 0% | 33,33% |
+| `itest_02_inventory_filter` | 100% | 0% |
+| `itest_03_course_portal` | 0% | 100% |
+| `itest_04_helpdesk_modal` | 0% | 100% |
+| `itest_05_policy_accordion` | 100% | 0% |
+| `itest_06_cafe_checkout` | 100% | 100% |
+| `itest_07_sprint_tracker` | 100% | 0% |
+| `itest_08_loan_estimator` | 100% | 100% |
+| `itest_09_nps_feedback` | 100% | 100% |
+| `itest_10_smarthome_hub` | 0% | 0% |
+| **Trung bình** | **60,00%** | **53,33%** |
 
-</details>
+Ba bài tăng điểm, ba bài giảm và bốn bài giữ nguyên. Mỗi bài giảm mất 100 điểm phần trăm, trong khi bài đặt lịch chỉ tăng 33,33 điểm phần trăm. Vì vậy, trung bình giảm 6,67 điểm phần trăm. Trong cả hai phiên bản, tất cả bài đạt 100% đều dựa vào phép dò tự động. Cần kiểm tra riêng từng hành vi theo kịch bản trước khi kết luận về tính đúng đắn của mã.
 
-### 4.2. Kết quả kiểm chứng chuyên sâu bằng Playwright trên mẫu `itest_01_clinic_booking` (Bước 10A)
-Tại dòng log `553`, vòng kiểm tra tự động trên trình duyệt Chromium đối với bản sinh **ngay lượt đầu (`v0`)** của model đã fine-tune cho kết quả đạt chuẩn tuyệt đối ở tất cả các tiêu chí:
+## 5. Giới hạn và khả năng tái lập
 
-| Chỉ số đánh giá (`itest_01_clinic_booking`) | Giá trị đo được | Đánh giá |
-| --- | --- | --- |
-| `strict_3blocks` / `three_block_complete` | **`1` / `1`** | Xuất đủ 3 khối chuẩn |
-| `render_pass` / `js_errors` | **`1` / `0`** | Render sạch, 0 lỗi JS console/pageerror |
-| **`js_pass_v0` (JS Interaction Pass)** | **`100.0%`** | Toàn bộ tương tác JS hoạt động đúng khi click/nhập |
-| **`clip_score` (CLIP ViT-B/32)** | **`0.8505`** | Độ tương đồng ngữ nghĩa thị giác cao |
-| **`ssim_score` (SSIM)** | **`0.9279`** | Độ khớp cấu trúc pixel rất cao (`> 0.92`) |
-| `overflow_desktop` / `overflow_mobile` / `overlap_desktop` | **`0` / `0` / `0`** | Không tràn khung (1280px & 375px), không đè phần tử |
-| `refined` / `accepted` | `False` / `True` | Đạt chuẩn ngay lượt sinh đầu tiên, không cần tự sửa |
-
----
-
-## 5. Phân tích kỹ thuật, Giới hạn dữ liệu log & Hướng cải thiện
-
-### 5.1. Điểm mạnh đã chứng minh
-1. **Ổn định 100% cấu trúc 3 tệp (`HTML` / `CSS` / `JS`):** Sau fine-tune, tỷ lệ `3-blocks=True` tăng từ `80.77%` lên **`100%` (`26/26`)**; đặc biệt loại bỏ hoàn toàn tình trạng bỏ quên JS (`JS:0`) hoặc sinh JS cụt (`JS:47`).
-2. **Chất lượng giao diện tương tác thực tế cao:** Trên `itest_01_clinic_booking`, model đạt `CLIP = 0.8505`, `SSIM = 0.9279`, `JS Interaction Pass = 100.0%`, `0` lỗi overflow/overlap và `0` lỗi JS.
-3. **Chạy trọn vẹn trên 1 GPU T4 miễn phí của Kaggle:** Đỉnh VRAM `13.4 GB / 14.56 GB`, hoàn thành `220` bước trong `122.97 phút` và đóng gói adapter chỉ `137 MB` (`adapter_model.safetensors` `127 MB`).
-
-### 5.2. Lưu ý minh bạch về số liệu & Phát hiện từ log
-1. **Số liệu bảng tổng hợp 26 mẫu (`summary_df` & `js_compare_df`):** Trong tệp text log `tải xuống.txt` (dòng `544–547`), các bảng `display(summary_df)` và `display(js_compare_df)` được Jupyter kết xuất dưới dạng HTML nên không hiện văn bản các ô điểm trung bình `CLIP`/`SSIM`/`Render Pass`/`JS Interaction Pass` của cả 26 mẫu. Để trích xuất đầy đủ bảng so sánh trung bình của toàn bộ 26 mẫu, cần đọc 2 tệp đầu ra của Kaggle là `/kaggle/working/evaluation_summary.csv` và `/kaggle/working/eval_js_interactions.csv` (hoặc mở `__results__.html`).
-2. **Hiện tượng lặp mẫu JS `999` ký tự trên nhóm `d2c_00..d2c_15`:** Tất cả `16/16` mẫu `Design2Code` sau fine-tune đều sinh khối `JS` có đúng `999` ký tự — đây là dấu hiệu mô hình đã học thuộc khuôn mẫu JS mặc định từ hàm `build_progressive_websight_js` khi gặp các trang bố cục dạng `WebSight`/`Design2Code`. Trong khi đó, trên 10 mẫu tương tác `itest_01..10`, độ dài JS biến thiên thực chất theo từng bài toán (`542–2032` ký tự).
-
-### 5.3. Đề xuất cải tiến cho vòng huấn luyện tiếp theo
-- **Đa dạng hóa phần JS của `WebSight`:** Thay vì một mẫu `build_progressive_websight_js` cố định (~999 ký tự), nên tạo nhiều biến thể script theo từng ngữ cảnh hoặc bổ sung mẫu thực tế từ `CUSTOM_DATA_DIR` để giảm hiện tượng thuộc mẫu ở tập tĩnh.
-- **Thu thập & lưu bảng điểm CSV về repo:** Tải về `evaluation_summary.csv`, `eval_detail_base.csv`, `eval_detail_ft.csv`, và `eval_js_interactions.csv` từ output Kaggle (cùng phiên tạo ra `weght/`) để hoàn thiện bảng đối chiếu trung bình toàn tập 26 mẫu.
-- **Tối ưu cấu hình `image_processor`:** Truyền `size={"longest_edge": ..., "shortest_edge": ...}` thay vì `min_pixels`/`max_pixels` ở các cell gọi processor để triệt tiêu cảnh báo `FutureWarning` của `transformers` v5.23+.
+Với 26 ảnh, một mẫu tương ứng khoảng 3,85 điểm phần trăm. Kết quả mô tả tập đã kiểm thử và chưa xác lập ảnh hưởng riêng của lượng tử hóa, hạng LoRA hay tỷ lệ lấy mẫu lặp. Để tái lập phép so sánh, cần lưu cùng phiên bản notebook đã chạy, nhật ký huấn luyện, mã định danh bộ điều hợp, danh sách mẫu và hai bảng `evaluation_summary.csv`, `eval_js_interactions.csv`. Chỉ sau khi đối chiếu các tệp cùng phiên mới có thể gắn chi phí huấn luyện và kết quả đánh giá với một checkpoint cụ thể.
