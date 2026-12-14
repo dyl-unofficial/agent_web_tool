@@ -1,7 +1,5 @@
 # Mã triển khai và tài liệu nội bộ của bài nộp
-/backend/
-/frontend/
-/notebook/
+/ui_to_code_kaggle_finetune_eval.ipynb
 /weght/
 /TRAINING_REPORT.md
 /PIPELINE_AND_TRAINING_GUIDE.md
@@ -11,7 +9,6 @@
 
 # Cấu hình cục bộ và tệp xuất
 .env
-.env.*
 *.zip
 *.docx
 *.pptx
