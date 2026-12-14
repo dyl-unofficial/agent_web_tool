@@ -1,9 +1,22 @@
-*.zip
-weght/
-.venv/
+# Mã triển khai và tài liệu nội bộ của bài nộp
+/backend/
+/frontend/
+/notebook/
+/weght/
+/TRAINING_REPORT.md
+/PIPELINE_AND_TRAINING_GUIDE.md
+*.ipynb
+*.safetensors
+/.gradio/
+
+# Cấu hình cục bộ và tệp xuất
 .env
-backend/.env
-__pycache__/
-.pytest_cache/
+.env.*
+*.zip
 *.docx
 *.pptx
+
+# Môi trường Python
+.venv/
+__pycache__/
+.pytest_cache/
